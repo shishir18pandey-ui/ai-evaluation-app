@@ -1,3 +1,13 @@
+---
+title: AI Evidence Layer
+emoji: 🔍
+colorFrom: blue
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 
 
 # AI Evidence Layer
@@ -95,7 +105,7 @@ Groq, since there's no GPU/model server available in that container.
 
 **One collection per submission.** Clean isolation, easy to re-run with fresh state, and reviewers can inspect the Chroma data directly.
 
-**Open-weight LLM (Llama 3.1 8B via Groq).** Free tier, fast enough to run the full pipeline (~40-50 LLM calls) in under 2 minutes. Chosen for the highest free-tier quotas (500K tokens/day, 14.4K requests/day) — the pipeline fires many calls in quick succession, so throughput matters more than raw model size here. Bigger models like `gpt-oss-120b` have far lower per-minute token limits that the multi-call pipeline exhausts. Local development can also run against Ollama with zero rate limits (see below).
+**Open-weight LLM (gpt-oss-20b via Groq).** Fast and inexpensive for a pipeline that makes ~40-50 calls. Free-tier token limits are low, so large submissions take several minutes. Local development can also run against Ollama with zero rate limits (see below).
 
 ---
 
@@ -188,6 +198,7 @@ This repo includes a `Dockerfile` ready for the [Hugging Face Spaces](https://hu
 
 ```bash
 # 1. Create a new Space at huggingface.co/new-space — SDK: Docker
+#    (since mid-2026 this needs a Hugging Face PRO subscription)
 # 2. Point a remote at it and push this repo
 git remote add space https://huggingface.co/spaces/<username>/<space-name>
 git push space main

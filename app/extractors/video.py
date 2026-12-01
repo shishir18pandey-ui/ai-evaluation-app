@@ -60,28 +60,12 @@ def _chunk_transcript(text: str, chunk_size: int = 1500) -> list[tuple[str, str]
 
 def extract_from_transcript(transcript: str | Path) -> list[Evidence]:
     """Main entry: takes raw text or path. ONE LLM call for whole transcript."""
-    text = None
-
+    # Only a Path object is read from disk. A str is always transcript content:
+    # guessing that it is a filename would let a web user paste a server path
+    # (e.g. /proc/self/environ) and read secrets through the app.
     if isinstance(transcript, Path):
-        if transcript.exists():
-            text = transcript.read_text(encoding="utf-8", errors="ignore")
-        else:
-            text = str(transcript)
-    elif isinstance(transcript, str):
-        looks_like_path = (
-            len(transcript) < 260
-            and "\n" not in transcript
-            and ("/" in transcript or "\\" in transcript or transcript.endswith(".txt"))
-        )
-        if looks_like_path:
-            try:
-                p = Path(transcript)
-                if p.exists() and p.is_file():
-                    text = p.read_text(encoding="utf-8", errors="ignore")
-            except (OSError, ValueError):
-                pass
-        if text is None:
-            text = transcript
+        text = (transcript.read_text(encoding="utf-8", errors="ignore")
+                if transcript.is_file() else "")
     else:
         text = str(transcript)
 

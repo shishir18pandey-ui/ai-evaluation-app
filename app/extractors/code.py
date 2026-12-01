@@ -69,7 +69,9 @@ def _collect_files(root: Path) -> list[Path]:
     """Pick the most interesting files from the repo."""
     files = []
     for path in root.rglob("*"):
-        if not path.is_file() or _should_skip(path.relative_to(root)):
+        # Symlinks in an untrusted repo can point at server files outside it
+        if (path.is_symlink() or not path.is_file()
+                or _should_skip(path.relative_to(root))):
             continue
         if not _is_code_file(path):
             continue

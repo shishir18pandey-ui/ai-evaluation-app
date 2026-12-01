@@ -180,12 +180,18 @@ with st.sidebar:
 # ═══════════════════════════════════════════════════════════════════
 def _save_upload(uploaded_file) -> str:
     """Save uploaded file to disk, return path."""
-    path = Path(config.UPLOAD_DIR) / uploaded_file.name
+    path = Path(config.UPLOAD_DIR) / Path(uploaded_file.name).name
     path.write_bytes(uploaded_file.getbuffer())
     return str(path)
 
 
 if start_button:
+    repo_url = repo_url.strip()
+    # Web users may only submit remote repos, never a path on the server
+    if repo_url and not repo_url.startswith(("https://", "http://")):
+        st.error("Git Repository URL must start with https:// or http://")
+        st.stop()
+
     # Save uploads
     deck_path = _save_upload(deck_file) if deck_file else None
 

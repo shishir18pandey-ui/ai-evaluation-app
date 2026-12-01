@@ -93,6 +93,9 @@ def llm_complete(
         }
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        if config.LLM_PROVIDER != "ollama" and "gpt-oss" in kwargs["model"]:
+            # extra_body works on every SDK version, with or without a typed arg
+            kwargs["extra_body"] = {"reasoning_effort": config.LLM_REASONING_EFFORT}
 
         try:
             resp = client.chat.completions.create(**kwargs)
