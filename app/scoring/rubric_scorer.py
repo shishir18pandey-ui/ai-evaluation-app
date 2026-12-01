@@ -8,6 +8,7 @@ Each criterion has its OWN guidance — a missing feature affects Implementation
 not Problem Understanding.
 """
 import logging
+import re
 
 from app.core.models import RubricScore, ClaimValidation, UnifiedSubmission
 from app.core import config
@@ -129,6 +130,32 @@ def _not_scored(criterion: str, reason: str) -> RubricScore:
     )
 
 
+def _match_citations(raw, source_of: dict) -> list[str]:
+    """
+    Map the model's citations onto IDs of evidence it was actually shown.
+    Models decorate IDs ("【video_00:05】", "video_00:05 (video)", or just the
+    timestamp "00:05"), so match the ID inside the text; invented IDs match nothing.
+    """
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    found = []
+    for item in raw:
+        # gpt-oss likes typographic hyphens
+        text = re.sub("[\u2010-\u2013]", "-", str(item))
+        for sid in source_of:
+            if not sid:
+                continue
+            names = [sid]
+            if re.fullmatch(r"video_\d[\d:]+", sid):
+                names.append(sid[len("video_"):])
+            if any(re.search(rf"(?<![\w/.:-]){re.escape(n)}(?![\w/:-]|\.\w)", text)
+                   for n in names) and sid not in found:
+                found.append(sid)
+    return found
+
+
 def _missing_reason(required: list[str], provided: set[str]) -> str:
     parts = []
     for source in required:
@@ -242,25 +269,31 @@ RETRIEVED EVIDENCE:
 
 Score this criterion fairly per the guidance above."""
 
-    result = llm_json(SCORING_SYSTEM, context, judge=True)
-    if not isinstance(result, dict):
-        result = {}
+    # Only citations that point at evidence the model was actually shown count
+    source_of = {r["metadata"].get("source_id", ""): r["metadata"].get("source_type", "")
+                 for r in filtered_evidence}
+    valid_ids = ", ".join(sid for sid, st in source_of.items() if st in required)
+    context += ("\n\nIn \"citations\", copy source_id values exactly. "
+                f"Include at least one of: {valid_ids}")
+
+    # One retry: a model that forgets to cite usually does so when reminded
+    for attempt in range(2):
+        result = llm_json(SCORING_SYSTEM, context, judge=True)
+        if not isinstance(result, dict):
+            result = {}
+        citations = _match_citations(result.get("citations"), source_of)
+        has_proof = any(source_of[c] in required for c in citations)
+        if has_proof and "score" in result:
+            break
+        logger.warning("%s: unusable reply (attempt %d), citations=%r",
+                       criterion, attempt + 1, result.get("citations"))
+        context += "\n\nYour previous reply lacked a valid score or citation."
 
     try:
         score = max(1, min(5, int(result["score"])))
     except (KeyError, ValueError, TypeError):
         return _not_scored(criterion, "the model returned no valid score.")
-
-    # Keep only citations that point at evidence the model was actually shown
-    source_of = {r["metadata"].get("source_id", ""): r["metadata"].get("source_type", "")
-                 for r in filtered_evidence}
-    raw = result.get("citations")
-    citations = []
-    for c in raw if isinstance(raw, list) else []:
-        c = str(c).strip().strip("[]")
-        if c in source_of and c not in citations:
-            citations.append(c)
-    if not any(source_of[c] in required for c in citations):
+    if not has_proof:
         names = " or ".join(SOURCE_NAMES[s] for s in required)
         return _not_scored(criterion, f"the model cited no proof from the {names}.")
 
