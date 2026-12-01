@@ -1,7 +1,9 @@
 """
 Rubric scorer: for each criterion, retrieves relevant evidence and scores 1-5.
 
-Hard rule: NO scoring without evidence. Every score carries citations.
+Hard rule: NO score without proof. A criterion whose required inputs are missing
+is "not scored" (score=None) and left out of the overall average. Every score
+carries citations to evidence that was actually retrieved.
 Each criterion has its OWN guidance — a missing feature affects Implementation Quality,
 not Problem Understanding.
 """
@@ -22,6 +24,23 @@ CRITERION_SOURCE_WEIGHTS = {
     "Implementation Quality": ["code", "url"],
     "Innovation / Originality": ["deck", "code"],
     "Communication & Demo Clarity": ["deck", "video"],
+}
+
+# At least one of these sources must exist, and be cited, for a criterion to be
+# scored. e.g. a deck alone can never earn an Implementation Quality score.
+CRITERION_REQUIRED_SOURCES = {
+    "Problem Understanding": ["deck", "video"],
+    "Technical Approach": ["code"],
+    "Implementation Quality": ["code", "url"],
+    "Innovation / Originality": ["deck", "code"],
+    "Communication & Demo Clarity": ["deck", "video"],
+}
+
+SOURCE_NAMES = {
+    "deck": "pitch deck",
+    "video": "demo transcript",
+    "code": "code repository",
+    "url": "live prototype",
 }
 
 CRITERION_QUERIES = {
@@ -102,38 +121,56 @@ Return JSON:
 """
 
 
+def _not_scored(criterion: str, reason: str) -> RubricScore:
+    return RubricScore(
+        criterion=criterion, score=None,
+        reasoning=f"Not scored: {reason} It is not counted in the overall score.",
+        citations=[], confidence=0.0,
+    )
+
+
+def _missing_reason(required: list[str], provided: set[str]) -> str:
+    parts = []
+    for source in required:
+        name = SOURCE_NAMES[source]
+        if source not in provided:
+            parts.append(f"the {name} was not provided")
+        else:
+            parts.append(f"the {name} was provided but gave no usable evidence")
+    text = " and ".join(parts)
+    return text[0].upper() + text[1:] + "."
+
+
 def _score_one_criterion(
     criterion: str,
     store: EvidenceStore,
     unified: UnifiedSubmission,
     validations: list[ClaimValidation],
+    provided: set[str],
 ) -> RubricScore:
     query = CRITERION_QUERIES.get(criterion, criterion)
-    source_filter = CRITERION_SOURCE_WEIGHTS.get(criterion)
+    allowed = CRITERION_SOURCE_WEIGHTS[criterion]
+    required = CRITERION_REQUIRED_SOURCES[criterion]
 
-    # Retrieve focused + broader evidence
-    focused = store.query(query, k=6, source_types=source_filter)
-    broad = store.query(query, k=4)
+    available = store.count_by_source()
+    if not any(available.get(s) for s in required):
+        return _not_scored(criterion, _missing_reason(required, provided))
 
-    # Dedup
-    seen = set()
+    # Retrieve per source, so one source cannot crowd out another. Sources that
+    # are not valid proof for this criterion are never shown to the model.
     evidence_items = []
-    for r in focused + broad:
-        sid = r["metadata"].get("source_id", "")
-        if sid in seen:
+    seen = set()
+    for source in allowed:
+        if not available.get(source):
             continue
-        seen.add(sid)
-        evidence_items.append(r)
+        for r in store.query(query, k=6, source_types=[source]):
+            key = r["metadata"].get("source_id", "") + r["text"][:60]
+            if key not in seen:
+                seen.add(key)
+                evidence_items.append(r)
 
     if not evidence_items:
-        return RubricScore(
-            criterion=criterion,
-            score=1,
-            reasoning="No evidence retrieved for this criterion.",
-            citations=[],
-            confidence=0.2,
-        )
-
+        return _not_scored(criterion, "no evidence could be retrieved for it.")
 
     SUBJECTIVE_NOISE = [
         "clean", "simple ui", "beautiful", "intuitive", "user-friendly",
@@ -197,33 +234,47 @@ REMINDERS:
 - An MVP with clear problem framing + 1-2 working features = score 3+, not 1.
 - "Unverifiable" and "Planned" are NEUTRAL signals — do not let them pull the score down.
 - Only "Contradicted" claims represent a true promise-vs-reality gap.
+- Judge only what was provided. Never lower the score because an input is missing.
+- Cite at least one source_id of type: {', '.join(required)}.
 
 RETRIEVED EVIDENCE:
 {evidence_text}
 
 Score this criterion fairly per the guidance above."""
 
-    result = llm_json(SCORING_SYSTEM, context)
+    result = llm_json(SCORING_SYSTEM, context, judge=True)
     if not isinstance(result, dict):
         result = {}
 
-    score = result.get("score", 3)
     try:
-        score = max(1, min(5, int(score)))
-    except (ValueError, TypeError):
-        score = 3
+        score = max(1, min(5, int(result["score"])))
+    except (KeyError, ValueError, TypeError):
+        return _not_scored(criterion, "the model returned no valid score.")
 
-    # Fallback citations — if LLM didn't cite, use the retrieved source_ids
-    citations = result.get("citations", [])
-    if not citations:
-        citations = [r["metadata"].get("source_id", "") for r in evidence_items[:4]]
+    # Keep only citations that point at evidence the model was actually shown
+    source_of = {r["metadata"].get("source_id", ""): r["metadata"].get("source_type", "")
+                 for r in filtered_evidence}
+    raw = result.get("citations")
+    citations = []
+    for c in raw if isinstance(raw, list) else []:
+        c = str(c).strip().strip("[]")
+        if c in source_of and c not in citations:
+            citations.append(c)
+    if not any(source_of[c] in required for c in citations):
+        names = " or ".join(SOURCE_NAMES[s] for s in required)
+        return _not_scored(criterion, f"the model cited no proof from the {names}.")
+
+    try:
+        confidence = float(result.get("confidence", 0.7))
+    except (ValueError, TypeError):
+        confidence = 0.7
 
     return RubricScore(
         criterion=criterion,
         score=score,
         reasoning=result.get("reasoning", "No reasoning provided."),
-        citations=[c for c in citations if c],
-        confidence=float(result.get("confidence", 0.7)),
+        citations=citations,
+        confidence=confidence,
     )
 
 
@@ -231,17 +282,15 @@ def score_rubric(
     store: EvidenceStore,
     unified: UnifiedSubmission,
     validations: list[ClaimValidation],
+    provided: set[str],
 ) -> list[RubricScore]:
-    """Score all rubric criteria. Returns list of RubricScore."""
+    """Score all rubric criteria. `provided` names the inputs the user supplied."""
     scores = []
     for criterion in config.RUBRIC_CRITERIA:
         try:
-            scores.append(_score_one_criterion(criterion, store, unified, validations))
+            scores.append(_score_one_criterion(
+                criterion, store, unified, validations, provided))
         except Exception as e:
             logger.error("Scoring failed for %s: %s", criterion, e)
-            scores.append(RubricScore(
-                criterion=criterion, score=1,
-                reasoning=f"Scoring error: {e}",
-                citations=[], confidence=0.0,
-            ))
+            scores.append(_not_scored(criterion, f"scoring failed ({e})."))
     return scores

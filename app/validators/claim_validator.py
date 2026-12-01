@@ -95,7 +95,7 @@ Include one verdict per evidence item, in the order given.
 """
 
 
-def _batch_judge_evidence(claim: str, evidences: list[dict]) -> list[dict]:
+def _batch_judge_evidence(claim: str, evidences: list[dict]) -> list[dict] | None:
     """ONE LLM call to judge all evidence pieces for a claim."""
     if not evidences:
         return []
@@ -111,21 +111,17 @@ EVIDENCE ITEMS TO JUDGE:
 
 Judge each item."""
 
+    # None means the judge gave no usable answer: the claim is then "not checked"
+    # rather than being counted against the submission.
     try:
-        result = llm_json(BATCH_JUDGE_SYSTEM, user_msg)
+        result = llm_json(BATCH_JUDGE_SYSTEM, user_msg, judge=True)
     except Exception as e:
         logger.warning("Batch judge failed for claim '%s': %s", claim[:50], e)
-        return [{"index": i, "verdict": "irrelevant", "reasoning": "judge failed"}
-                for i in range(len(evidences))]
+        return None
 
-    if not isinstance(result, dict):
-        return [{"index": i, "verdict": "irrelevant", "reasoning": "parse failed"}
-                for i in range(len(evidences))]
-
-    verdicts = result.get("verdicts", [])
-    if not isinstance(verdicts, list):
-        return [{"index": i, "verdict": "irrelevant", "reasoning": "bad format"}
-                for i in range(len(evidences))]
+    verdicts = result.get("verdicts") if isinstance(result, dict) else None
+    if not isinstance(verdicts, list) or not verdicts:
+        return None
 
     # Normalize: ensure one verdict per evidence item, in order
     by_index = {}
@@ -292,6 +288,10 @@ def validate_claims(
 ) -> list[ClaimValidation]:
     """For each claim, retrieve evidence and judge in ONE batched call."""
     validations = []
+    # Only code and a tested prototype can prove or disprove a feature claim
+    available = store.count_by_source()
+    has_code = bool(available.get("code"))
+    has_proof_source = has_code or bool(available.get("url"))
 
     for claim in claims:
         if not claim or len(claim) < 5:
@@ -314,6 +314,15 @@ def validate_claims(
                 claim=claim,
                 status="unverifiable",
                 reasoning="Subjective claim (UI quality) — not objectively testable.",
+            ))
+            continue
+
+        if not has_proof_source:
+            validations.append(ClaimValidation(
+                claim=claim,
+                status="not_checked",
+                reasoning="Not checked: no code or tested prototype was available, "
+                          "so this claim is not counted.",
             ))
             continue
 
@@ -367,6 +376,15 @@ def validate_claims(
         # Otherwise: LLM batch judge
         verdicts = _batch_judge_evidence(claim, results)
 
+        if verdicts is None:
+            validations.append(ClaimValidation(
+                claim=claim,
+                status="not_checked",
+                reasoning="Not checked: the model returned no usable judgment, "
+                          "so this claim is not counted.",
+            ))
+            continue
+
         # Build judgment list with source_type
         judgments = []
         supporting = []
@@ -398,6 +416,12 @@ def validate_claims(
                 contradicting.append(ev)
 
         status, reasoning = _decide_status(judgments, claim_type)
+        # Without code, a prototype can confirm or contradict, but silence
+        # about a claim proves nothing
+        if not has_code and status in ("unsupported", "partial"):
+            status = "not_checked"
+            reasoning = ("Not checked: code was not available and the prototype "
+                         "did not test this claim, so it is not counted.")
 
         validations.append(ClaimValidation(
             claim=claim,

@@ -22,11 +22,14 @@ SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
+# Stronger model for the judgment steps (claim checking and rubric scoring)
+LLM_JUDGE_MODEL = os.getenv("LLM_JUDGE_MODEL", "openai/gpt-oss-120b")
 # Reasoning depth for gpt-oss models on Groq ("low" | "medium" | "high").
 # Reasoning tokens count against the tokens-per-minute quota, so keep it low.
 LLM_REASONING_EFFORT = os.getenv("LLM_REASONING_EFFORT", "low")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3-coder:30b")
+OLLAMA_JUDGE_MODEL = os.getenv("OLLAMA_JUDGE_MODEL", "") or OLLAMA_MODEL
 LLM_TEMPERATURE = 0.1
 # More retries = more resilience to transient per-minute rate limits (429s),
 # which the exponential backoff in the client waits out.

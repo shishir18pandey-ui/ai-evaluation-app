@@ -178,7 +178,7 @@ app/
 
 ## Handling edge cases
 
-- **Missing artefacts**: pipeline skips the source, emits a warning, proceeds with what's available
+- **Missing artefacts**: nothing is guessed. A criterion without its required proof is shown as "not scored" with the reason, and is left out of the overall average. Claims that cannot be checked are shown as "not checked" and not counted
 - **Broken prototype URL**: recorded as evidence (`url_load` with `accessible=False`), scoring continues
 - **Huge repos**: capped at 30 files, size-filtered, prioritized by importance (README, entry points first)
 - **Non-JSON LLM responses**: retry + fallback-parse + graceful empty return
@@ -191,6 +191,15 @@ Use this repo to test :
 https://github.com/ShishirPandy/Banking
 
 Just copy paste this repo in gitHub repo section
+
+## Deploy your own (Streamlit Community Cloud)
+
+1. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub and create an app.
+2. Choose this repository, and set the main file to `app/ui/streamlit_chat.py` (Python 3.11).
+3. Under "Advanced settings" -> "Secrets", add `GROQ_API_KEY = "your key"`.
+
+It installs `app/ui/requirements.txt` and the system packages in `packages.txt`.
+Keep that requirements file in step with the root one.
 
 ## Deploy your own (Hugging Face Spaces)
 

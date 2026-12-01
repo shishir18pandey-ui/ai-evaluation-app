@@ -6,7 +6,7 @@ import uuid
 
 
 SourceType = Literal["deck", "video", "code", "url"]
-ClaimStatus = Literal["verified", "partial", "unsupported", "contradicted", "not_testable", "unverifiable", "planned"]
+ClaimStatus = Literal["verified", "partial", "unsupported", "contradicted", "not_testable", "unverifiable", "planned", "not_checked"]
 @dataclass
 class Evidence:
     """
@@ -61,7 +61,7 @@ class UnifiedSubmission:
 class RubricScore:
     """Single rubric criterion score with citations."""
     criterion: str
-    score: int                      # 1-5
+    score: Optional[int]            # 1-5, or None when there is no proof to score
     reasoning: str
     citations: list[str]            # ["slide_5", "video_02:10", "src/auth.py"]
     confidence: float               # 0-1
@@ -77,6 +77,12 @@ class SubmissionReport:
     claim_validations: list[ClaimValidation]
     scores: list[RubricScore]
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    @property
+    def overall_score(self) -> Optional[float]:
+        """Average of the criteria that were actually scored; None if there are none."""
+        scored = [s.score for s in self.scores if s.score is not None]
+        return sum(scored) / len(scored) if scored else None
 
     def to_json_dict(self) -> dict:
         """Convert to a JSON-serializable dict matching the assignment's output spec."""
@@ -95,6 +101,7 @@ class SubmissionReport:
                 "contradicted": sum(1 for c in self.claim_validations if c.status == "contradicted"),
                 "unverifiable": sum(1 for c in self.claim_validations if c.status == "unverifiable"),
                 "planned": sum(1 for c in self.claim_validations if c.status == "planned"),
+                "not_checked": sum(1 for c in self.claim_validations if c.status == "not_checked"),
                 "details": [
                     {
                         "claim": c.claim,
@@ -106,6 +113,9 @@ class SubmissionReport:
                     for c in self.claim_validations
                 ],
             },
+            "overall_score": self.overall_score,
+            "criteria_scored": sum(1 for s in self.scores if s.score is not None),
+            "criteria_total": len(self.scores),
             "scores": [asdict(s) for s in self.scores],
             "created_at": self.created_at,
         }

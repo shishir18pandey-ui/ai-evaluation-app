@@ -7,13 +7,26 @@ Layout:
     1. Dashboard — structured evaluation report (cards, scores, flags)
     2. Chat with evidence — RAG over the same Chroma store
 """
+import os
 import sys
 import json
+import socket
+import ipaddress
 import uuid
 import logging
 from pathlib import Path
+from urllib.parse import urlparse
 
 import streamlit as st
+
+# Hosted secrets (e.g. GROQ_API_KEY on Streamlit Community Cloud) become
+# environment variables before the app config reads them
+try:
+    for _key, _value in st.secrets.items():
+        if isinstance(_value, str):
+            os.environ.setdefault(_key, _value)
+except FileNotFoundError:
+    pass  # no secrets file: use the environment / .env
 
 # Make project root importable
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -185,11 +198,27 @@ def _save_upload(uploaded_file) -> str:
     return str(path)
 
 
+def _is_public_url(url: str) -> bool:
+    """True only for http(s) URLs whose host resolves to public addresses."""
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        infos = socket.getaddrinfo(parsed.hostname, None)
+        return all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+    except (OSError, ValueError):
+        return False
+
+
 if start_button:
     repo_url = repo_url.strip()
     # Web users may only submit remote repos, never a path on the server
     if repo_url and not repo_url.startswith(("https://", "http://")):
         st.error("Git Repository URL must start with https:// or http://")
+        st.stop()
+    prototype_url = prototype_url.strip()
+    if prototype_url and not _is_public_url(prototype_url):
+        st.error("Prototype URL must be a public http(s) address")
         st.stop()
 
     # Save uploads
@@ -289,16 +318,24 @@ else:
             )
         else:
             us = report.unified_submission
-            avg_score = sum(s.score for s in report.scores) / len(report.scores) if report.scores else 0
+            avg_score = report.overall_score
+            scored_count = sum(1 for s in report.scores if s.score is not None)
 
             # Top metrics row
             c1, c2, c3, c4 = st.columns(4)
             with c1:
-                st.metric("Overall Score", f"{avg_score:.1f} / 5")
+                st.metric("Overall Score",
+                          f"{avg_score:.1f} / 5" if avg_score is not None else "Not scored")
+                st.caption(f"Based on {scored_count} of {len(report.scores)} criteria")
             with c2:
                 verified = sum(1 for v in report.claim_validations if v.status == "verified")
-                total = len(report.claim_validations)
-                st.metric("Claims Verified", f"{verified} / {total}")
+                total = sum(1 for v in report.claim_validations
+                            if v.status != "not_checked")
+                st.metric("Claims Verified",
+                          f"{verified} / {total}" if total else "Not checked")
+                skipped_count = len(report.claim_validations) - total
+                if skipped_count:
+                    st.caption(f"{skipped_count} not checked, not counted")
             with c3:
                 if report.prototype_validation:
                     pv = report.prototype_validation
@@ -368,6 +405,13 @@ else:
                     c2.metric("? Unsupported", counts["unsupported"])
                     c2.metric("✗ Contradicted", counts["contradicted"])
 
+                    skipped = [v for v in report.claim_validations
+                               if v.status == "not_checked"]
+                    if skipped:
+                        with st.expander(f"Not checked ({len(skipped)}), not counted"):
+                            for v in skipped:
+                                st.text(f"{v.claim}\n{v.reasoning}")
+
                     flagged = [v for v in report.claim_validations
                                 if v.status in ("contradicted", "unsupported")]
                     if flagged:
@@ -387,6 +431,10 @@ else:
             st.subheader("🎯 Rubric Scores")
             with st.container(border=True):
                 for s in report.scores:
+                    if s.score is None:
+                        st.markdown(f"**{s.criterion}**: not scored")
+                        st.caption(s.reasoning)
+                        continue
                     pct = (s.score / 5) * 100
                     color = "#10b981" if s.score >= 4 else "#f59e0b" if s.score >= 3 else "#ef4444"
                     st.markdown(f"""

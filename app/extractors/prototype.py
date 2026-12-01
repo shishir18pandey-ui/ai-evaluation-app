@@ -1,7 +1,9 @@
 
 import asyncio
 import logging
+import os
 import re
+import shutil
 from typing import Optional
 
 from app.core.models import Evidence, PrototypeValidation
@@ -209,6 +211,13 @@ async def _test_feature(page, url: str, feature: str, snapshot: dict) -> dict:
                 "evidence": f"Found element <{element['tag']}> '{element_text}' but interaction failed: {e}",
                 "keywords_searched": keywords}  
 
+def _chromium_executable(bundled_path: str) -> Optional[str]:
+    """Use Playwright's own Chromium if installed, else the system one (Streamlit Cloud)."""
+    if os.path.exists(bundled_path):
+        return None
+    return shutil.which("chromium")
+
+
 async def validate_prototype_async(url: str, features_to_test: list[str]) -> PrototypeValidation:
     from playwright.async_api import async_playwright
 
@@ -216,7 +225,10 @@ async def validate_prototype_async(url: str, features_to_test: list[str]) -> Pro
         return PrototypeValidation(url=url, accessible=False, errors=["Invalid URL"])
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
+        browser = await p.chromium.launch(
+            headless=True,
+            executable_path=_chromium_executable(p.chromium.executable_path),
+        )
         context = await browser.new_context(
             viewport={"width": 1280, "height": 800},
             user_agent="Mozilla/5.0 (compatible; EvidenceLayerBot/1.0)",
@@ -257,13 +269,11 @@ def validate_prototype(url: str, features_to_test: list[str]) -> PrototypeValida
 
 
 def prototype_to_evidence(validation: PrototypeValidation) -> list[Evidence]:
-    if not validation.accessible:
-        return [Evidence(
-            source_type="url", source_id="url_load",
-            claim_or_fact="Prototype URL inaccessible",
-            evidence_text=f"Failed to load {validation.url}: {'; '.join(validation.errors)}",
-            confidence=0.95, metadata={"accessible": False},
-        )]
+    # An unreachable or untested URL is shown in the UI but is not scored: it may
+    # be our network or a sleeping host rather than the project
+    if not validation.accessible or not any(
+            ft["status"] != "not_tested" for ft in validation.features_tested):
+        return []
 
     evidences = [Evidence(
         source_type="url", source_id="url_home",
@@ -273,6 +283,8 @@ def prototype_to_evidence(validation: PrototypeValidation) -> list[Evidence]:
     )]
 
     for ft in validation.features_tested:
+        if ft["status"] == "not_tested":
+            continue
         status = ft["status"]
         feature = ft["feature"]
 

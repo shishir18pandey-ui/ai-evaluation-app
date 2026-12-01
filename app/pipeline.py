@@ -146,18 +146,26 @@ def run_pipeline(
                 f"{verified} verified, {contradicted} contradicted of {len(validations)}")
 
     on_progress("Scoring against rubric", "start", "")
-    scores = score_rubric(store, unified, validations)
-    avg = sum(s.score for s in scores) / len(scores) if scores else 0
-    on_progress("Scoring against rubric", "ok", f"average {avg:.1f}/5")
+    provided = {source for source, value in (
+        ("deck", inputs.deck_path),
+        ("video", transcript),
+        ("code", inputs.repo_url_or_path),
+        ("url", inputs.prototype_url),
+    ) if value}
+    scores = score_rubric(store, unified, validations, provided)
 
-    summary = (f"{unified.problem} {unified.solution} "
-               f"Overall score: {avg:.1f}/5 across {len(scores)} criteria.")
-
-    return SubmissionReport(
+    report = SubmissionReport(
         submission_id=inputs.submission_id,
-        summary=summary,
+        summary="",
         unified_submission=unified,
         prototype_validation=prototype_result,
         claim_validations=validations,
         scores=scores,
     )
+    scored = sum(1 for s in scores if s.score is not None)
+    overall = report.overall_score
+    result = (f"Overall score: {overall:.1f}/5, based on {scored} of {len(scores)} criteria."
+              if overall is not None else "Not scored: not enough proof was provided.")
+    report.summary = f"{unified.problem} {unified.solution} {result}"
+    on_progress("Scoring against rubric", "ok", result)
+    return report

@@ -64,8 +64,10 @@ def get_client() -> Union[Groq, OpenAI]:
     return _client
 
 
-def _active_model() -> str:
-    return config.OLLAMA_MODEL if config.LLM_PROVIDER == "ollama" else config.LLM_MODEL
+def _active_model(judge: bool = False) -> str:
+    if config.LLM_PROVIDER == "ollama":
+        return config.OLLAMA_JUDGE_MODEL if judge else config.OLLAMA_MODEL
+    return config.LLM_JUDGE_MODEL if judge else config.LLM_MODEL
 
 
 @retry(
@@ -78,13 +80,14 @@ def llm_complete(
     user: str,
     json_mode: bool = False,
     temperature: Optional[float] = None,
+    judge: bool = False,
 ) -> str:
     if config.LLM_PROVIDER != "ollama":
         _throttle()  # Ollama is local — no daily/per-minute quota to protect
     try:
         client = get_client()
         kwargs = {
-            "model": _active_model(),
+            "model": _active_model(judge),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -120,8 +123,10 @@ def llm_complete(
         raise
 
 
-def llm_json(system: str, user: str, temperature: Optional[float] = None) -> dict | list:
-    raw = llm_complete(system, user, json_mode=True, temperature=temperature)
+def llm_json(system: str, user: str, temperature: Optional[float] = None,
+             judge: bool = False) -> dict | list:
+    raw = llm_complete(system, user, json_mode=True, temperature=temperature,
+                       judge=judge)
     try:
         return json.loads(raw)
     except json.JSONDecodeError:

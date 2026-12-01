@@ -58,10 +58,14 @@ def main():
     print(f"\n=== Done. Report written to {out_path} ===\n")
 
     # Brief console summary
-    if report.scores:
-        avg = sum(s.score for s in report.scores) / len(report.scores)
-        print(f"Overall: {avg:.1f}/5")
-        for s in report.scores:
+    if report.overall_score is not None:
+        print(f"Overall (scored criteria only): {report.overall_score:.1f}/5")
+    else:
+        print("Overall: not scored")
+    for s in report.scores:
+        if s.score is None:
+            print(f"  {s.criterion:35s} {s.reasoning}")
+        else:
             print(f"  {s.criterion:35s} {s.score}/5  ({s.confidence:.0%} conf)")
 
 
